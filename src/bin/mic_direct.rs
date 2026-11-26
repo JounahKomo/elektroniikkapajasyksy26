@@ -12,9 +12,10 @@ use {defmt_rtt as _, panic_probe as _};
 /// Digital amplification factor for live monitoring.
 /// INMP441 sensitivity is -26 dBFS at 94 dB SPL, so normal speech (~65 dB SPL) only reaches
 /// a peak of roughly 30..150 in the 16-bit range, i.e. well under 1% of full scale.
-/// A small gain (the old 8x) leaves the speaker practically silent; 64x brings speech to
+/// Speaker and mic share one enclosure/desk, so a high gain closes an acoustic feedback loop
+/// (howl). 8x is a safe start; 64x brings speech to
 /// ~2,000..10,000 (6..30%), and loud sounds simply clip.
-const GAIN: i32 = 64;
+const GAIN: i32 = 8;
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
