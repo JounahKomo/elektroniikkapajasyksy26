@@ -46,6 +46,8 @@ The objective of this project is to design and build a functional radiophone. Th
 | **CSN** | **PA11** (D10) | SPI Chip Select (CN3 pin 13) |
 | **CE** | **PB0** (D3) | Chip Enable (CN3 pin 6) |
 
+**Link reliability:** the driver waits out the radio's 100 ms power-on reset, reads back every register after writing it (retrying for about 200 ms), and confirms power-up. `nrf24_audio_tx` and `nrf24_audio_rx` also re-check the radio's configuration once per second and re-initialize it if it was reset (for example by a supply dip). Put a 10 µF + 100 nF capacitor across the module's VCC and GND, close to the module.
+
 ### 2. INMP441 (I2S MEMS Microphone)
 | INMP441 Pin | Nucleo-L432KC Pin / Connection | Description / Function |
 | :--- | :--- | :--- |

@@ -222,6 +222,13 @@ async fn main(_spawner: Spawner) {
             player.packets = 0;
             player.peak = 0;
             min_queued = RING_FRAMES;
+
+            // A radio that browned out forgets its channel/address and stays deaf: detect
+            // it and set it up again
+            if !radio.link_ok(true) {
+                error!("Radio lost its configuration: re-initializing");
+                radio.recover(true).await;
+            }
         }
     }
 }

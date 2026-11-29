@@ -33,7 +33,7 @@ use {defmt_rtt as _, panic_probe as _};
 /// Digital gain applied to the microphone (1 = none). Lower it if speech clips (the log
 /// shows `peak` out of 32767), raise it if the audio is too quiet. The gate thresholds
 /// below scale with it automatically.
-const GAIN: i32 = 8;
+const GAIN: i32 = 2;
 /// Transmit only while the push-to-talk button (PB1 to GND, internal pull-up) is held.
 /// An always-open microphone next to the receiver's speaker howls (acoustic feedback).
 /// Set to false to stream continuously, e.g. when the boards are far apart.
@@ -230,6 +230,13 @@ async fn main(_spawner: Spawner) {
                 open_samples / 80,
                 mic.overruns()
             );
+            // A radio that browned out forgets its channel/address and never gets an ack:
+            // detect it and set it up again
+            if !radio.link_ok(false) {
+                error!("Radio lost its configuration: re-initializing");
+                radio.recover(false).await;
+                in_flight = false;
+            }
             packets = 0;
             sent_ok = 0;
             no_ack = 0;

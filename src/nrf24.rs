@@ -104,82 +104,124 @@ impl<'d> Nrf24<'d> {
         self.csn.set_high();
     }
 
-    /// Initializes basic NRF24L01 configuration (channel, data rate, payload width).
-    /// Returns true if communication with the chip is verified.
+    /// Registers written by [`Nrf24::init`] and checked by [`Nrf24::link_ok`]:
+    /// (register, value, readback mask).
+    const SETTINGS: [(u8, u8, u8); 7] = [
+        (REG_SETUP_AW, 0x03, 0x03),                     // 5-byte address width
+        (REG_SETUP_RETR, 0x2F, 0xFF),                   // 750 us delay, 15 retries
+        (REG_RF_CH, DEFAULT_CHANNEL, 0x7F),             // channel 76 (2476 MHz)
+        (REG_RF_SETUP, 0x06, 0x2E),                     // 1 Mbps, 0 dBm
+        (REG_EN_AA, 0x01, 0x3F),                        // auto-ack on pipe 0
+        (REG_EN_RXADDR, 0x01, 0x3F),                    // RX pipe 0 only
+        (REG_RX_PW_P0, PAYLOAD_SIZE as u8, 0x3F),       // fixed 32-byte payloads
+    ];
+
+    /// Reads back everything [`Nrf24::init`] writes and checks it. A power glitch resets
+    /// the nRF24 to its defaults, and a noisy SPI write can be silently lost: both show up
+    /// here as a mismatch.
+    fn settings_ok(&mut self) -> bool {
+        for &(reg, val, mask) in Self::SETTINGS.iter() {
+            if self.read_reg(reg) & mask != val & mask {
+                return false;
+            }
+        }
+        let mut addr = [0u8; 5];
+        self.read_reg_multi(REG_TX_ADDR, &mut addr);
+        if addr != DEFAULT_ADDR {
+            return false;
+        }
+        self.read_reg_multi(REG_RX_ADDR_P0, &mut addr);
+        addr == DEFAULT_ADDR
+    }
+
+    /// Initializes the NRF24L01 (channel, data rate, addresses, payload width) and verifies
+    /// every register by reading it back, retrying for about 200 ms. Returns true once the
+    /// chip is confirmed to hold the intended configuration.
     pub async fn init(&mut self) -> bool {
         self.ce.set_low();
         self.csn.set_high();
-        Timer::after(Duration::from_millis(10)).await;
 
-        // 5-byte address width
-        self.write_reg(REG_SETUP_AW, 0x03);
-
-        // Auto Retransmit: 750 µs delay (0x20), 15 retries (0x0F)
-        self.write_reg(REG_SETUP_RETR, 0x2F);
-
-        // RF Channel 76 (2476 MHz)
-        self.write_reg(REG_RF_CH, DEFAULT_CHANNEL);
-
-        // 1 Mbps, 0 dBm output power (highest power)
-        self.write_reg(REG_RF_SETUP, 0x06);
-
-        // Enable Auto-Ack on Pipe 0
-        self.write_reg(REG_EN_AA, 0x01);
-
-        // Enable RX Data Pipe 0
-        self.write_reg(REG_EN_RXADDR, 0x01);
-
-        // Set fixed payload size (32 bytes) for Pipe 0
-        self.write_reg(REG_RX_PW_P0, PAYLOAD_SIZE as u8);
-
-        // Set TX and RX pipe 0 addresses (must match for Auto-Ack)
-        self.write_reg_multi(REG_TX_ADDR, &DEFAULT_ADDR);
-        self.write_reg_multi(REG_RX_ADDR_P0, &DEFAULT_ADDR);
-
-        // Clear any pending interrupt flags
-        self.write_reg(REG_STATUS, 0x70);
-
-        // Flush FIFOs
-        self.send_command(CMD_FLUSH_TX);
-        self.send_command(CMD_FLUSH_RX);
-
-        // Verify chip response
-        let ch = self.read_reg(REG_RF_CH);
-        let config = self.read_reg(REG_CONFIG);
-        if ch != DEFAULT_CHANNEL || config == 0x00 || config == 0xFF {
-            warn!(
-                "NRF24L01 communication check failed! RF_CH read: {}, CONFIG: 0x{:02x}",
-                ch, config
-            );
-            return false;
+        // The chip ignores SPI for 100 ms after its supply comes up (power-on reset)
+        let up_ms = embassy_time::Instant::now().as_millis();
+        if up_ms < 100 {
+            Timer::after(Duration::from_millis(100 - up_ms)).await;
         }
 
-        info!("NRF24L01 initialized successfully on 2476 MHz (CH: {})", ch);
-        true
+        for attempt in 1..=10u32 {
+            for &(reg, val, _) in Self::SETTINGS.iter() {
+                self.write_reg(reg, val);
+            }
+            // Set TX and RX pipe 0 addresses (must match for Auto-Ack)
+            self.write_reg_multi(REG_TX_ADDR, &DEFAULT_ADDR);
+            self.write_reg_multi(REG_RX_ADDR_P0, &DEFAULT_ADDR);
+
+            // Clear any pending interrupt flags and flush the FIFOs
+            self.write_reg(REG_STATUS, 0x70);
+            self.send_command(CMD_FLUSH_TX);
+            self.send_command(CMD_FLUSH_RX);
+
+            if self.settings_ok() {
+                info!("NRF24L01 initialized successfully on 2476 MHz (attempt {})", attempt);
+                return true;
+            }
+            warn!(
+                "NRF24L01 register readback mismatch (attempt {}): RF_CH {}, CONFIG 0x{:02x}",
+                attempt,
+                self.read_reg(REG_RF_CH),
+                self.read_reg(REG_CONFIG)
+            );
+            Timer::after(Duration::from_millis(20)).await;
+        }
+        false
     }
 
-    /// Configures the radio as a Transmitter (PTX).
-    pub async fn config_tx(&mut self) {
-        self.ce.set_low();
-        // Power up, TX mode (PRIM_RX=0), 2-byte CRC (EN_CRC=1, CRCO=1) -> 0x0E
-        self.write_reg(REG_CONFIG, 0x0E);
-        self.write_reg(REG_STATUS, 0x70);
-        self.send_command(CMD_FLUSH_TX);
-        // Allow crystal oscillator to settle
-        Timer::after(Duration::from_millis(2)).await;
+    /// Powers up in the given mode and confirms it by reading CONFIG back.
+    async fn config_mode(&mut self, rx: bool) -> bool {
+        // Power up, 2-byte CRC (EN_CRC=1, CRCO=1), PRIM_RX = rx -> 0x0E (TX) / 0x0F (RX)
+        let config = if rx { 0x0F } else { 0x0E };
+        for _ in 0..5 {
+            self.ce.set_low();
+            self.write_reg(REG_CONFIG, config);
+            self.write_reg(REG_STATUS, 0x70);
+            self.send_command(if rx { CMD_FLUSH_RX } else { CMD_FLUSH_TX });
+            // Allow crystal oscillator to settle (Tpd2stby is up to 4.5 ms)
+            Timer::after(Duration::from_millis(5)).await;
+            if self.read_reg(REG_CONFIG) & 0x0F == config {
+                if rx {
+                    // CE high starts active receiver listening
+                    self.ce.set_high();
+                    Timer::after(Duration::from_millis(1)).await;
+                }
+                return true;
+            }
+        }
+        error!("NRF24L01 did not power up (CONFIG readback mismatch)");
+        false
     }
 
-    /// Configures the radio as a Receiver (PRX) and begins listening.
-    pub async fn config_rx(&mut self) {
-        self.ce.set_low();
-        // Power up, RX mode (PRIM_RX=1), 2-byte CRC (EN_CRC=1, CRCO=1) -> 0x0F
-        self.write_reg(REG_CONFIG, 0x0F);
-        self.write_reg(REG_STATUS, 0x70);
-        self.send_command(CMD_FLUSH_RX);
-        // CE high starts active receiver listening
-        self.ce.set_high();
-        // Allow receiver PLL to settle
-        Timer::after(Duration::from_millis(2)).await;
+    /// Configures the radio as a Transmitter (PTX). Returns false if it did not power up.
+    pub async fn config_tx(&mut self) -> bool {
+        self.config_mode(false).await
+    }
+
+    /// Configures the radio as a Receiver (PRX) and begins listening. Returns false if it
+    /// did not power up.
+    pub async fn config_rx(&mut self) -> bool {
+        self.config_mode(true).await
+    }
+
+    /// Health check for a running radio: true if it still holds the configuration written by
+    /// [`Nrf24::init`] and is powered up in the expected mode. Costs about a dozen short SPI
+    /// transfers; call it about once per second.
+    pub fn link_ok(&mut self, rx: bool) -> bool {
+        let config = if rx { 0x0F } else { 0x0E };
+        self.read_reg(REG_CONFIG) & 0x0F == config && self.settings_ok()
+    }
+
+    /// Re-initializes and re-configures a radio that failed [`Nrf24::link_ok`]. Blocks for
+    /// about 10 ms. Returns true on success.
+    pub async fn recover(&mut self, rx: bool) -> bool {
+        self.init().await && self.config_mode(rx).await
     }
 
     /// Enables or disables Auto-Acknowledgement (Enhanced ShockBurst).
