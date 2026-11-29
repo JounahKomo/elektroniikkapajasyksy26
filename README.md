@@ -170,13 +170,13 @@ Connect the Nucleo-L432KC board via USB.
    ```bash
    cargo run --bin nrf24_tx
    ```
-   Configures the module on Channel 76 (2476 MHz) with 32-byte payloads and sends periodic ping packets. The driver disables CRC and Auto-Acknowledgment, so the receiver accepts corrupted packets instead of dropping them (transmission is fire-and-forget, no ACKs or retries).
+   Configures the module on Channel 76 (2476 MHz) with 32-byte payloads and sends periodic ping packets. Supports Auto-Acknowledgment (Enhanced ShockBurst) and logs ACK receipt confirmation over RTT.
 
 5. **Run the NRF24L01 Receiver (RX)**:
    ```bash
    cargo run --bin nrf24_rx
    ```
-   Listens on Channel 76 (2476 MHz) for 32-byte packets, accepts packets without a CRC check (no hardware ACKs are sent), logs payload text and raw hex bytes over RTT, and pulses the onboard LED on receipt.
+   Listens on Channel 76 (2476 MHz) for 32-byte packets, automatically sends hardware ACKs, logs payload text and raw hex bytes over RTT, and pulses the onboard LED on receipt.
 
 6. **Run the MAX98357A I2S Speaker Beep Test**:
    ```bash

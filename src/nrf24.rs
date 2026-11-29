@@ -114,8 +114,8 @@ impl<'d> Nrf24<'d> {
         // 5-byte address width
         self.write_reg(REG_SETUP_AW, 0x03);
 
-        // No auto retransmit (auto-ack is disabled so that CRC can be disabled)
-        self.write_reg(REG_SETUP_RETR, 0x00);
+        // Auto Retransmit: 750 µs delay (0x20), 15 retries (0x0F)
+        self.write_reg(REG_SETUP_RETR, 0x2F);
 
         // RF Channel 76 (2476 MHz)
         self.write_reg(REG_RF_CH, DEFAULT_CHANNEL);
@@ -123,9 +123,8 @@ impl<'d> Nrf24<'d> {
         // 1 Mbps, 0 dBm output power (highest power)
         self.write_reg(REG_RF_SETUP, 0x06);
 
-        // Disable Auto-Ack on all pipes. The chip forces CRC on while any pipe has
-        // Auto-Ack enabled, and CRC must be off so corrupted packets are not dropped.
-        self.write_reg(REG_EN_AA, 0x00);
+        // Enable Auto-Ack on Pipe 0
+        self.write_reg(REG_EN_AA, 0x01);
 
         // Enable RX Data Pipe 0
         self.write_reg(REG_EN_RXADDR, 0x01);
@@ -133,7 +132,7 @@ impl<'d> Nrf24<'d> {
         // Set fixed payload size (32 bytes) for Pipe 0
         self.write_reg(REG_RX_PW_P0, PAYLOAD_SIZE as u8);
 
-        // Set TX and RX pipe 0 addresses 
+        // Set TX and RX pipe 0 addresses (must match for Auto-Ack)
         self.write_reg_multi(REG_TX_ADDR, &DEFAULT_ADDR);
         self.write_reg_multi(REG_RX_ADDR_P0, &DEFAULT_ADDR);
 
@@ -162,8 +161,8 @@ impl<'d> Nrf24<'d> {
     /// Configures the radio as a Transmitter (PTX).
     pub async fn config_tx(&mut self) {
         self.ce.set_low();
-        // Power up, TX mode (PRIM_RX=0), CRC disabled (EN_CRC=0) -> 0x02
-        self.write_reg(REG_CONFIG, 0x02);
+        // Power up, TX mode (PRIM_RX=0), 2-byte CRC (EN_CRC=1, CRCO=1) -> 0x0E
+        self.write_reg(REG_CONFIG, 0x0E);
         self.write_reg(REG_STATUS, 0x70);
         self.send_command(CMD_FLUSH_TX);
         // Allow crystal oscillator to settle
@@ -173,9 +172,8 @@ impl<'d> Nrf24<'d> {
     /// Configures the radio as a Receiver (PRX) and begins listening.
     pub async fn config_rx(&mut self) {
         self.ce.set_low();
-        // Power up, RX mode (PRIM_RX=1), CRC disabled (EN_CRC=0) -> 0x03.
-        // Packets are accepted even if corrupted (only the address must match).
-        self.write_reg(REG_CONFIG, 0x03);
+        // Power up, RX mode (PRIM_RX=1), 2-byte CRC (EN_CRC=1, CRCO=1) -> 0x0F
+        self.write_reg(REG_CONFIG, 0x0F);
         self.write_reg(REG_STATUS, 0x70);
         self.send_command(CMD_FLUSH_RX);
         // CE high starts active receiver listening
@@ -185,8 +183,6 @@ impl<'d> Nrf24<'d> {
     }
 
     /// Enables or disables Auto-Acknowledgement (Enhanced ShockBurst).
-    /// Note: enabling it makes the chip force CRC on again (call `config_tx`/`config_rx`
-    /// afterwards won't help), so corrupted packets will be rejected while it is enabled.
     pub fn set_auto_ack(&mut self, enable: bool) {
         if enable {
             self.write_reg(REG_EN_AA, 0x01);
