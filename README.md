@@ -109,7 +109,7 @@ PB1 was chosen because it is a plain GPIO that is not used by anything else in t
 │   │   ├── speakers.rs      # MAX98357A I2S beep test (1 kHz sine tone on PA3/PA4/PA10)
 │   │   ├── audio_player.rs  # MAX98357A I2S audio file player (PA3/PA4/PA10)
 │   │   ├── mic_test.rs      # Microphone listen & speaker playback loop test (INMP441 + MAX98357A, auto-gain)
-│   │   └── mic_direct.rs    # Real-time direct microphone-to-speaker pass-through (DMA I2S, ~0.3 ms latency, 8x gain)
+│   │   └── mic_direct.rs    # Real-time direct microphone-to-speaker pass-through (DMA I2S, ~0.3 ms latency, 1x gain)
 │   ├── lib.rs           # Library root exporting reusable modules
 │   ├── i2s_dma.rs       # Hardware-timed I2S output to the MAX98357A (TIM2 BCLK + DMA, same pins)
 │   ├── i2s_mic_dma.rs   # Hardware-timed I2S clocks + INMP441 capture + speaker output (TIM2 + DMA1 CH1/CH2)
@@ -203,7 +203,7 @@ Connect the Nucleo-L432KC board via USB.
    ```bash
    cargo run --bin mic_direct
    ```
-   Streams live microphone audio directly to the speaker in real-time with low latency (~0.3 ms), using the hardware I2S driver (`i2s_mic_dma.rs`), high-pass DC blocking, and 8x digital amplification (the raw INMP441 signal is under 1% of full scale; the speaker and mic feed back acoustically, so raise `GAIN` in `mic_direct.rs` only as far as it stays quiet).
+   Streams live microphone audio directly to the speaker in real-time with low latency (~0.3 ms), using the hardware I2S driver (`i2s_mic_dma.rs`), high-pass DC blocking, and a digital `GAIN` (currently 1x, i.e. none; the raw INMP441 signal is under 1% of full scale; the speaker and mic feed back acoustically, so raise `GAIN` in `mic_direct.rs` only as far as it stays quiet).
 
 10. **Run the NRF24L01 Audio Receiver**:
     ```bash
@@ -215,7 +215,7 @@ Connect the Nucleo-L432KC board via USB.
     ```bash
     cargo run --bin nrf24_audio_tx
     ```
-    Reads the INMP441 microphone (16 kHz, high-pass filtered, 64x gain, averaged down to 8 kHz) and sends it as 32-byte packets of 8-bit unsigned PCM on Channel 76. The mic is captured by hardware (`i2s_mic_dma.rs`: TIM2 generates BCLK/WS, DMA1 channels 1 and 2 drive WS and sample the mic data line), so radio SPI traffic never disturbs the audio clocks and no samples are lost. It transmits only while the push-to-talk button (PB1 to GND) is held, because an always-open mic near the receiver's speaker causes a rising feedback howl; set `REQUIRE_PTT = false` in the source to stream continuously. A noise gate (`GATE_OPEN` / `GATE_CLOSE` in the source) mutes the mic below speech level so faint speaker sound can't start a feedback loop; the log shows how much of the time the gate was open. Flash a second board with `nrf24_audio_rx` to hear it on the speaker. Wiring is the same as above (the MAX98357A does not need to be connected on the transmitter). RTT logs show ACK counts, mic peak level and capture overruns (should stay 0).
+    Reads the INMP441 microphone (16 kHz, high-pass filtered, 4x gain (`GAIN`), averaged down to 8 kHz) and sends it as 32-byte packets of 8-bit unsigned PCM on Channel 76. The mic is captured by hardware (`i2s_mic_dma.rs`: TIM2 generates BCLK/WS, DMA1 channels 1 and 2 drive WS and sample the mic data line), so radio SPI traffic never disturbs the audio clocks and no samples are lost. It streams continuously by default (`REQUIRE_PTT = false`); set `REQUIRE_PTT = true` in the source to transmit only while the push-to-talk button (PB1 to GND) is held, which avoids the rising feedback howl of an always-open mic near the receiver's speaker (see `ptt_test` for interrupt-driven PTT). A noise gate (`GATE_OPEN` / `GATE_CLOSE` in the source) mutes the mic below speech level so faint speaker sound can't start a feedback loop; the log shows how much of the time the gate was open. Flash a second board with `nrf24_audio_rx` to hear it on the speaker. Wiring is the same as above (the MAX98357A does not need to be connected on the transmitter). RTT logs show ACK counts, mic peak level and capture overruns (should stay 0).
 
 12. **Stream an Audio File over the Radio**:
     ```bash

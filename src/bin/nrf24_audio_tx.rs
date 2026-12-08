@@ -33,7 +33,7 @@ use {defmt_rtt as _, panic_probe as _};
 /// Digital gain applied to the microphone (1 = none). Lower it if speech clips (the log
 /// shows `peak` out of 32767), raise it if the audio is too quiet. The gate thresholds
 /// below scale with it automatically.
-const GAIN: i32 = 2;
+const GAIN: i32 = 4;
 /// Transmit only while the push-to-talk button (PB1 to GND, internal pull-up) is held.
 /// An always-open microphone next to the receiver's speaker howls (acoustic feedback).
 /// Set to false to stream continuously, e.g. when the boards are far apart.
