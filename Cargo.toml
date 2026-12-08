@@ -2,6 +2,7 @@
 name = "nucleo-l432kc-app"
 version = "0.1.0"
 edition = "2021"
+default-run = "nucleo-l432kc-app"
 
 [dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
