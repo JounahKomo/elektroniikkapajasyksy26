@@ -77,9 +77,9 @@ The objective of this project is to design and build a functional radiophone. Th
 | **Terminal 1** | **PB1** (D6) | Button input, configured with the internal pull-up resistor |
 | **Terminal 2** | **GND** | Ground |
 
-The button is **active low**: PB1 reads high while released and low while pressed, so no external resistor is needed. Debouncing is done in firmware.
+The button is **active low**: PB1 reads high while released and low while pressed, so no external resistor is needed. Debouncing is done in firmware (`ptt_test`: EXTI1 interrupt, 20 ms settle time, pressed = talk, released = listen).
 
-PB1 was chosen because it is a plain GPIO that is not used by anything else in the project: it avoids the NRF24L01 SPI1 pins (PA5/PA6/PA7), CSN/CE (PA11/PB0), the I2S audio pins (PA1/PA3/PA4/PA10), the LEDs (PB3/PB4), the ST-LINK virtual COM port (PA2/PA15) and the SWD debug pins (PA13/PA14). It also has its own EXTI line (EXTI1), so it can later be used as an interrupt-driven input without clashing with the NRF24 CE pin on PB0.
+PB1 was chosen because it is a plain GPIO that is not used by anything else in the project: it avoids the NRF24L01 SPI1 pins (PA5/PA6/PA7), CSN/CE (PA11/PB0), the I2S audio pins (PA1/PA3/PA4/PA10), the LEDs (PB3/PB4), the ST-LINK virtual COM port (PA2/PA15) and the SWD debug pins (PA13/PA14). It also has its own EXTI line (EXTI1), so it is used as an interrupt-driven input (`ptt_test`) without clashing with the NRF24 CE pin on PB0.
 
 ---
 
@@ -105,6 +105,7 @@ PB1 was chosen because it is a plain GPIO that is not used by anything else in t
 │   │   ├── nrf24_audio_rx.rs # NRF24L01 audio receiver: plays received 8 kHz PCM packets on the speaker
 │   │   ├── nrf24_audio_file_tx.rs # NRF24L01 audio transmitter: streams audio_testi.raw in a loop to nrf24_audio_rx
 │   │   ├── nrf24_audio_tx.rs # NRF24L01 audio transmitter: streams live INMP441 microphone audio (8 kHz PCM) to nrf24_audio_rx
+│   │   ├── ptt_test.rs      # Push-to-talk test: PB1 button interrupt switches between mic -> radio (TX) and radio -> speaker (RX)
 │   │   ├── speakers.rs      # MAX98357A I2S beep test (1 kHz sine tone on PA3/PA4/PA10)
 │   │   ├── audio_player.rs  # MAX98357A I2S audio file player (PA3/PA4/PA10)
 │   │   ├── mic_test.rs      # Microphone listen & speaker playback loop test (INMP441 + MAX98357A, auto-gain)
@@ -222,7 +223,13 @@ Connect the Nucleo-L432KC board via USB.
     ```
     Sends `audio/audio_testi.raw` (8 kHz, 8-bit unsigned PCM) as 32-byte packets every 4 ms on Channel 76, repeating with a 2 s pause. Useful for testing `nrf24_audio_rx` without a microphone.
 
-13. **Run the Main Firmware**:
+13. **Run the Push-to-Talk Test**:
+    ```bash
+    cargo run --bin ptt_test
+    ```
+    Half-duplex walkie-talkie test driven by the PTT button on PB1 (EXTI1 interrupt, debounced 20 ms). While the button is **pressed** (PB1 reads low) the board talks: the INMP441 is captured, converted to 8 kHz 8-bit PCM and sent as 32-byte packets on Channel 76, and the speaker is silent. When the button is **released** (PB1 reads high, also the power-on state) the board listens: the radio is switched to receive mode and the packets are played on the speaker through a 64 ms jitter buffer. Flash the same program on two boards (full wiring on both: radio, mic, speaker, button) and hold the button on one to be heard on the other. LD3 is lit while talking; RTT logs show button changes, ACK counts, mic peak, and received packets/underruns.
+
+14. **Run the Main Firmware**:
     ```bash
     cargo run
     ```
@@ -245,8 +252,8 @@ Connect the Nucleo-L432KC board via USB.
 - [x] Real-time direct microphone-to-speaker live feed (`mic_direct`)
 - [x] NRF24L01 audio packet receiver playing on the speaker (`nrf24_audio_rx`)
 - [x] PTT button pin selected and documented (PB1, active low)
-- [ ] Push-to-Talk (PTT) button input handling with debouncing
-- [ ] Half-duplex transmit and receive state machine
+- [x] Push-to-Talk (PTT) button input handling with debouncing (`ptt_test`, EXTI interrupt)
+- [ ] Half-duplex transmit and receive state machine in the main firmware (prototyped in `ptt_test`)
 - [ ] Enclosure and final hardware assembly
 
 ---

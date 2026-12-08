@@ -222,6 +222,15 @@ impl<'d> I2sMicDma<'d> {
         ((OUT_WORDS - remaining) % OUT_WORDS) / FRAME_WORDS
     }
 
+    /// Make the speaker silent. The output ring is circular, so the last queued samples
+    /// would otherwise repeat forever once [`I2sMicDma::push_output`] stops being called.
+    pub fn silence_output(&mut self) {
+        for i in 0..OUT_WORDS {
+            let ws = if i % FRAME_WORDS >= 32 { LRC_HIGH } else { LRC_LOW };
+            unsafe { self.out_ring.add(i).write_volatile(ws | DIN_LOW) };
+        }
+    }
+
     /// Queue one sample (played in both channels) for the speaker. Call it once per captured
     /// frame: capture and output share the clock, so the queue then stays `OUT_LEAD` frames
     /// (~250 us) long. If the CPU stalls and the queue runs dry or full, it is re-centred.

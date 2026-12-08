@@ -181,9 +181,16 @@ impl<'d> Nrf24<'d> {
         let config = if rx { 0x0F } else { 0x0E };
         for _ in 0..5 {
             self.ce.set_low();
+            // Power down first: a radio caught in the middle of a transmission or an
+            // automatic retransmission (an unacknowledged packet) can stay in its transmit
+            // state when only PRIM_RX is changed, and then never receives again. Powering
+            // down aborts whatever it was doing; the registers are kept.
+            self.write_reg(REG_CONFIG, 0x00);
+            self.send_command(CMD_FLUSH_TX);
+            self.send_command(CMD_FLUSH_RX);
+            Timer::after(Duration::from_millis(1)).await;
             self.write_reg(REG_CONFIG, config);
             self.write_reg(REG_STATUS, 0x70);
-            self.send_command(if rx { CMD_FLUSH_RX } else { CMD_FLUSH_TX });
             // Allow crystal oscillator to settle (Tpd2stby is up to 4.5 ms)
             Timer::after(Duration::from_millis(5)).await;
             if self.read_reg(REG_CONFIG) & 0x0F == config {
