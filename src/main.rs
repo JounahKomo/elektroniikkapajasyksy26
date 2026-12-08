@@ -1,26 +1,31 @@
 #![no_std]
 #![no_main]
 
-use defmt::info;
+//! Radiophone firmware: a half-duplex push-to-talk walkie-talkie (see [`radiophone`]).
+//!
+//! Hold the button (PB1 to GND) to talk, release it to send a roger beep and listen again.
+//! No info messages are logged (`verbose = false`); only warnings and errors.
+//!
+//! Unlike the test programs this one does not stop in the debugger on a panic: it resets the
+//! chip so the radio comes back by itself when running standalone.
+
 use embassy_executor::Spawner;
-use embassy_stm32::gpio::{Level, Output, Speed};
-use embassy_time::{Duration, Timer};
-use {defmt_rtt as _, panic_probe as _};
+use nucleo_l432kc_app::max98357a::config_80mhz;
+use nucleo_l432kc_app::radiophone;
+use defmt_rtt as _;
+
+#[panic_handler]
+fn panic(_info: &core::panic::PanicInfo) -> ! {
+    defmt::error!("panic: resetting");
+    // Roughly 100 ms (at up to 80 MHz) so the message gets out and a panic during start-up
+    // cannot become a tight reset loop
+    cortex_m::asm::delay(8_000_000);
+    cortex_m::peripheral::SCB::sys_reset()
+}
 
 #[embassy_executor::main]
-async fn main(_spawner: Spawner) {
-    // Initialize peripherals with default MSI oscillator clock
-    let p = embassy_stm32::init(Default::default());
-    info!("STM32L432KC initialized!");
-
-    // Onboard green LED LD3 is connected to PB3 on Nucleo-32
-    let mut led = Output::new(p.PB3, Level::Low, Speed::Low);
-
-    loop {
-        led.set_high();
-        Timer::after(Duration::from_millis(2000)).await;
-
-        led.set_low();
-        Timer::after(Duration::from_millis(2000)).await;
-    }
+async fn main(spawner: Spawner) {
+    // 80 MHz SYSCLK: the I2S timer derives BCLK = 80 MHz / 78 from it
+    let p = embassy_stm32::init(config_80mhz());
+    radiophone::run(spawner, p, false).await
 }

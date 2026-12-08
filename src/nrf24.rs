@@ -43,14 +43,20 @@ pub struct Nrf24<'d> {
     spi: Spi<'d, Blocking>,
     ce: Output<'d>,
     csn: Output<'d>,
+    quiet: bool,
 }
 
 impl<'d> Nrf24<'d> {
     pub fn new(spi: Spi<'d, Blocking>, ce: Output<'d>, csn: Output<'d>) -> Self {
-        let mut dev = Self { spi, ce, csn };
+        let mut dev = Self { spi, ce, csn, quiet: false };
         dev.ce.set_low();
         dev.csn.set_high();
         dev
+    }
+
+    /// With `quiet` the driver stops logging at info level (warnings and errors still are).
+    pub fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
     }
 
     pub fn read_reg(&mut self, reg: u8) -> u8 {
@@ -161,7 +167,9 @@ impl<'d> Nrf24<'d> {
             self.send_command(CMD_FLUSH_RX);
 
             if self.settings_ok() {
-                info!("NRF24L01 initialized successfully on 2476 MHz (attempt {})", attempt);
+                if !self.quiet {
+                    info!("NRF24L01 initialized successfully on 2476 MHz (attempt {})", attempt);
+                }
                 return true;
             }
             warn!(

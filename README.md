@@ -105,7 +105,7 @@ PB1 was chosen because it is a plain GPIO that is not used by anything else in t
 │   │   ├── nrf24_audio_rx.rs # NRF24L01 audio receiver: plays received 8 kHz PCM packets on the speaker
 │   │   ├── nrf24_audio_file_tx.rs # NRF24L01 audio transmitter: streams audio_testi.raw in a loop to nrf24_audio_rx
 │   │   ├── nrf24_audio_tx.rs # NRF24L01 audio transmitter: streams live INMP441 microphone audio (8 kHz PCM) to nrf24_audio_rx
-│   │   ├── ptt_test.rs      # Push-to-talk test: PB1 button interrupt switches between mic -> radio (TX) and radio -> speaker (RX)
+│   │   ├── ptt_test.rs      # Verbose build of the radiophone application (logs info over RTT, stops in the debugger on a panic)
 │   │   ├── speakers.rs      # MAX98357A I2S beep test (1 kHz sine tone on PA3/PA4/PA10)
 │   │   ├── audio_player.rs  # MAX98357A I2S audio file player (PA3/PA4/PA10)
 │   │   ├── mic_test.rs      # Microphone listen & speaker playback loop test (INMP441 + MAX98357A, auto-gain)
@@ -115,7 +115,8 @@ PB1 was chosen because it is a plain GPIO that is not used by anything else in t
 │   ├── i2s_mic_dma.rs   # Hardware-timed I2S clocks + INMP441 capture + speaker output (TIM2 + DMA1 CH1/CH2)
 │   ├── max98357a.rs     # MAX98357A & INMP441 I2S audio driver (cycle-accurate DWT timing)
 │   ├── nrf24.rs         # NRF24L01 driver module (registers, TX/RX configuration, packet handling)
-│   └── main.rs          # Main radiophone firmware application
+│   ├── radiophone.rs    # The radiophone application: PTT button interrupt, mic -> radio (TX) with roger beep, radio -> speaker (RX)
+│   └── main.rs          # Main firmware: runs radiophone quietly (no info logs) and resets the chip on a panic
 ├── Cargo.toml           # Project manifest and dependencies
 └── README.md            # Project documentation
 ```
@@ -223,20 +224,19 @@ Connect the Nucleo-L432KC board via USB.
     ```
     Sends `audio/audio_testi.raw` (8 kHz, 8-bit unsigned PCM) as 32-byte packets every 4 ms on Channel 76, repeating with a 2 s pause. Useful for testing `nrf24_audio_rx` without a microphone.
 
-13. **Run the Push-to-Talk Test**:
+13. **Run the Push-to-Talk Test** (verbose build of the radiophone):
     ```bash
     cargo run --bin ptt_test
     ```
-    Half-duplex walkie-talkie test driven by the PTT button on PB1 (EXTI1 interrupt, debounced 20 ms). While the button is **pressed** (PB1 reads low) the board talks: the INMP441 is captured, converted to 8 kHz 8-bit PCM and sent as 32-byte packets on Channel 76, and the speaker is silent. When the button is **released** (PB1 reads high, also the power-on state) the board listens: the radio is switched to receive mode and the packets are played on the speaker through a 64 ms jitter buffer. Flash the same program on two boards (full wiring on both: radio, mic, speaker, button) and hold the button on one to be heard on the other. LD3 is lit while talking; RTT logs show button changes, ACK counts, mic peak, and received packets/underruns.
+    The same application as the main firmware (see step 14), but it logs info messages over RTT (button changes, ACK counts, mic peak, received packets/underruns once per second) and stops in the debugger on a panic.
 
-14. **Run the Main Firmware**:
-    ```bash
-    cargo run
-    ```
-    For optimized release builds:
+14. **Run the Main Firmware** (the radiophone):
     ```bash
     cargo run --release
     ```
+    The final firmware: a half-duplex push-to-talk walkie-talkie ([`src/radiophone.rs`](src/radiophone.rs)), driven by the button on PB1 (EXTI1 interrupt, debounced 20 ms). While the button is **pressed** (PB1 reads low) the board talks: the INMP441 is captured, converted to 8 kHz 8-bit PCM and sent as 32-byte packets on Channel 76 (gain `GAIN` in the source), and the speaker is silent. When the button is **released** (PB1 reads high, also the power-on state) the board first sends a *roger beep* (`audio/roger_beep.raw`, 0.28 s) so the other side knows you have finished, then switches the radio to receive mode and plays incoming packets on the speaker through a 64 ms jitter buffer. LD3 is lit while talking. Flash the same firmware on two boards (full wiring on both: radio, mic, speaker, button) and hold the button on one to be heard on the other.
+
+    The main firmware logs nothing at info level (only warnings and errors, e.g. radio or microphone failures); use `ptt_test` to see what it is doing. On a panic it resets the chip instead of stopping in the debugger, so it recovers by itself when running without a probe. Each TX/RX switch power-cycles the radio (about 7 ms), because a radio switched while it is still retransmitting an unacknowledged packet can stay stuck in transmit mode.
 
 ---
 
@@ -253,7 +253,7 @@ Connect the Nucleo-L432KC board via USB.
 - [x] NRF24L01 audio packet receiver playing on the speaker (`nrf24_audio_rx`)
 - [x] PTT button pin selected and documented (PB1, active low)
 - [x] Push-to-Talk (PTT) button input handling with debouncing (`ptt_test`, EXTI interrupt)
-- [ ] Half-duplex transmit and receive state machine in the main firmware (prototyped in `ptt_test`)
+- [x] Half-duplex transmit and receive state machine in the main firmware (`radiophone.rs`), with roger beep and reset-on-panic
 - [ ] Enclosure and final hardware assembly
 
 ---
